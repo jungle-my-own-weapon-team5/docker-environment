@@ -7,6 +7,41 @@ export POSTGRES_PASSWORD=${POSTGRES_PASSWORD:-1q2w3e4r!}
 export POSTGRES_DB=${POSTGRES_DB:-ai_app}
 export BACKEND_PORT=${BACKEND_PORT:-8000}
 export FRONTEND_PORT=${FRONTEND_PORT:-5173}
+export PID_DIR=${PID_DIR:-/app}
+
+START_PID_FILE="${PID_DIR}/start.pid"
+BACKEND_PID_FILE="${PID_DIR}/backend.pid"
+FRONTEND_PID_FILE="${PID_DIR}/frontend.pid"
+
+cleanup() {
+  trap - EXIT INT TERM
+
+  echo "Stopping backend/frontend processes..."
+
+  if [ -f "${FRONTEND_PID_FILE}" ]; then
+    FRONTEND_PID="$(cat "${FRONTEND_PID_FILE}")"
+    if [ -n "${FRONTEND_PID}" ] && kill -0 "${FRONTEND_PID}" > /dev/null 2>&1; then
+      kill "${FRONTEND_PID}" || true
+    fi
+  fi
+
+  if [ -f "${BACKEND_PID_FILE}" ]; then
+    BACKEND_PID="$(cat "${BACKEND_PID_FILE}")"
+    if [ -n "${BACKEND_PID}" ] && kill -0 "${BACKEND_PID}" > /dev/null 2>&1; then
+      kill "${BACKEND_PID}" || true
+    fi
+  fi
+
+  pkill -f "uvicorn app.main:app" || true
+  pkill -f "vite" || true
+  pkill -f "npm run dev" || true
+
+  rm -f "${START_PID_FILE}" "${BACKEND_PID_FILE}" "${FRONTEND_PID_FILE}"
+}
+
+trap cleanup EXIT INT TERM
+
+echo "$$" > "${START_PID_FILE}"
 
 echo "Checking PostgreSQL..."
 
@@ -44,6 +79,8 @@ pkill -f "npm run dev" || true
 echo "Starting FastAPI backend..."
 cd /app/backend
 uvicorn app.main:app --host 0.0.0.0 --port "${BACKEND_PORT}" --reload &
+BACKEND_PID=$!
+echo "${BACKEND_PID}" > "${BACKEND_PID_FILE}"
 
 echo "Starting React frontend..."
 cd /app/frontend
@@ -53,4 +90,8 @@ if [ ! -d "node_modules" ]; then
   npm install
 fi
 
-npm run dev -- --host 0.0.0.0 --port "${FRONTEND_PORT}"
+npm run dev -- --host 0.0.0.0 --port "${FRONTEND_PORT}" &
+FRONTEND_PID=$!
+echo "${FRONTEND_PID}" > "${FRONTEND_PID_FILE}"
+
+wait -n "${BACKEND_PID}" "${FRONTEND_PID}"
